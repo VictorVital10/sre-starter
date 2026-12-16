@@ -1,68 +1,68 @@
-# Postmortem: High error rate after a bad configuration deploy
+# Postmortem: alta taxa de erro após deploy de configuração incorreta
 
-**Date:** 2026-12-10
-**Status:** Resolved
-**Severity:** SEV3 (simulated incident in a lab environment)
-**Author:** Victor Vital
+**Data:** 2026-12-10
+**Status:** Resolvido
+**Severidade:** SEV3 (incidente simulado em ambiente de laboratório)
+**Autor:** Victor Vital
 
-## Summary
-A configuration change set `ERROR_RATE=0.3` on `sre-app`, making about 30% of requests fail with HTTP 500. The `HighErrorRate` alert fired about 3 minutes after the deploy and a notification reached Discord. The change was rolled back about 13 minutes after the deploy, and the service returned to 0% errors.
+## Resumo
+Uma mudança de configuração definiu `ERROR_RATE=0.3` no `sre-app`, fazendo cerca de 30% das requisições falharem com HTTP 500. O alerta `HighErrorRate` disparou cerca de 3 minutos após o deploy e uma notificação chegou ao Discord. A mudança foi revertida cerca de 13 minutos após o deploy, e o serviço voltou a 0% de erros.
 
-## Impact
-- About 30% of requests to `/` failed while the faulty configuration was live (about 13 minutes).
-- SLO target: 99% of requests succeed. Observed: about 70%.
-- Burn rate of about 30x: at this pace, the 30-day error budget would be gone in roughly 1 day.
-- No real users were affected (lab environment).
+## Impacto
+- Cerca de 30% das requisições para `/` falharam enquanto a configuração incorreta esteve ativa (cerca de 13 minutos).
+- Meta do SLO: 99% das requisições com sucesso. Observado: cerca de 70%.
+- Burn rate de cerca de 30x: nesse ritmo, o error budget de 30 dias acabaria em aproximadamente 1 dia.
+- Nenhum usuário real foi afetado (ambiente de laboratório).
 
-## Timeline (local time, 2026-12-10; `~` means approximate)
-| Time | Event |
+## Linha do tempo (horário local, 2026-12-10; `~` indica valor aproximado)
+| Horário | Evento |
 |---|---|
-| 20:10 | Service healthy: 0% errors, both alerts Inactive |
-| 20:15 | Deploy: `ERROR_RATE` changed from `0.0` to `0.3` |
-| ~20:16 | `HighErrorRate` enters Pending |
-| ~20:18 | `HighErrorRate` enters Firing; Discord notification received |
-| 20:28 | Rollback: `ERROR_RATE` set back to `0.0` |
-| 20:29 | Grafana error rate at 0%; load test shows 0 errors out of 200 |
+| 20:10 | Serviço saudável: 0% de erros, os dois alertas em `Inactive` |
+| 20:15 | Deploy: `ERROR_RATE` alterado de `0.0` para `0.3` |
+| ~20:16 | `HighErrorRate` entra em `Pending` |
+| ~20:18 | `HighErrorRate` entra em `Firing`; notificação recebida no Discord |
+| 20:28 | Rollback: `ERROR_RATE` volta para `0.0` |
+| 20:29 | Taxa de erro no Grafana em 0%; teste de carga com 0 erros em 200 |
 
-### Evidence
-Grafana dashboard (left) and Prometheus alerts (right) during the incident, with `HighErrorRate` firing.
+### Evidência
+Dashboard do Grafana (à esquerda) e alertas do Prometheus (à direita) durante o incidente, com o `HighErrorRate` disparado.
 
-![Dashboard and alerts during the incident](docs/incident-high-error-rate.png)
+![Dashboard e alertas durante o incidente](docs/incident-high-error-rate.png)
 
-## Root cause
-The faulty value was deployed in a single step, with no validation and no gradual rollout. The application reads `ERROR_RATE` from an environment variable, so a bad value took effect immediately for all traffic.
+## Causa raiz
+O valor incorreto foi publicado em uma única etapa, sem validação e sem rollout gradual. A aplicação lê `ERROR_RATE` de uma variável de ambiente, então o valor incorreto passou a valer imediatamente para todo o tráfego.
 
-## Detection
-The `HighErrorRate` rule fires when more than 1% of requests return 5xx over a 5-minute window, sustained for 2 minutes. Alertmanager delivered the notification to Discord. Time to detect: about 3 minutes.
+## Detecção
+A regra `HighErrorRate` dispara quando mais de 1% das requisições retornam 5xx em uma janela de 5 minutos, de forma sustentada por 2 minutos. O Alertmanager entregou a notificação ao Discord. Tempo até a detecção: cerca de 3 minutos.
 
-## Resolution
-Rollback of the configuration to `ERROR_RATE=0.0` with `docker compose up -d app`. Recovery was confirmed by the Grafana dashboard (0% errors) and a load test (0 failures out of 200 requests).
+## Resolução
+Rollback da configuração para `ERROR_RATE=0.0` com `docker compose up -d app`. A recuperação foi confirmada pelo dashboard do Grafana (0% de erros) e por um teste de carga (0 falhas em 200 requisições).
 
-## Measurements
-| Metric | Value |
+## Medições
+| Métrica | Valor |
 |---|---|
-| Load test during the incident | 236 failures out of 800 (29.5%) |
-| Grafana error rate | peaked at about 42%, mostly between 22% and 37% |
-| Time to detect (deploy to alert) | about 3 minutes |
-| Time to mitigate (deploy to rollback) | about 13 minutes |
-| Load test after rollback | 0 failures out of 200 |
+| Teste de carga durante o incidente | 236 falhas em 800 (29,5%) |
+| Taxa de erro no Grafana | pico de cerca de 42%, na maior parte entre 22% e 37% |
+| Tempo até a detecção (deploy até o alerta) | cerca de 3 minutos |
+| Tempo até a mitigação (deploy até o rollback) | cerca de 13 minutos |
+| Teste de carga após o rollback | 0 falhas em 200 |
 
-## What went well
-- The SLO-based alert detected the problem within minutes.
-- The Discord notification worked end to end (Prometheus, Alertmanager, Discord).
-- The dashboard made the impact and the recovery easy to see.
-- The rollback was a single command.
+## O que deu certo
+- O alerta baseado no SLO detectou o problema em poucos minutos.
+- A notificação no Discord funcionou de ponta a ponta (Prometheus, Alertmanager, Discord).
+- O dashboard deixou fácil visualizar o impacto e a recuperação.
+- O rollback foi um único comando.
 
-## What went wrong
-- No runbook existed, so the response depended on improvisation.
-- The `HighErrorRate` alert resolved by itself once traffic stopped, even though the fault was still present. An error-rate alert goes blind when there are no requests.
-- Timestamps were noted by hand from the screens, so some are approximate.
+## O que deu errado
+- Não existia runbook, então a resposta dependeu de improviso.
+- O alerta `HighErrorRate` se resolveu sozinho quando o tráfego parou, mesmo com a falha ainda presente. Um alerta de taxa de erro fica cego quando não há requisições.
+- Os horários foram anotados à mão a partir das telas, então alguns são aproximados.
 
-## Action items
-| Action | Status |
+## Itens de ação
+| Ação | Status |
 |---|---|
-| Write `RUNBOOK.md` for `HighErrorRate` and `ServiceDown` | Planned |
-| Add a synthetic probe or a "no traffic" alert, so the service is checked even without users | Planned |
-| Evolve to multi-window burn rate alerts | Planned |
-| Update `SLO.md` (the app no longer fails 10% by design) | Planned |
-| Add a CI pipeline that validates configuration before deploy | Planned |
+| Escrever o `RUNBOOK.md` para `HighErrorRate` e `ServiceDown` | Planejado |
+| Adicionar uma sonda sintética ou um alerta de "sem tráfego", para que o serviço seja verificado mesmo sem usuários | Planejado |
+| Evoluir para alertas de burn rate com múltiplas janelas | Planejado |
+| Atualizar o `SLO.md` (a aplicação não falha mais 10% por padrão) | Planejado |
+| Adicionar um pipeline de CI que valide a configuração antes do deploy | Planejado |

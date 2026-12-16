@@ -1,109 +1,109 @@
 # Runbook: sre-app
 
-## Overview
-`sre-app` is a Flask service monitored by Prometheus, with alerts sent through Alertmanager to Discord.
+## Visão geral
+O `sre-app` é um serviço Flask monitorado pelo Prometheus, com alertas enviados ao Discord pelo Alertmanager.
 
-| Tool | Address |
+| Ferramenta | Endereço |
 |---|---|
-| Service | http://localhost:5000 (`/`, `/health`, `/metrics`) |
-| Prometheus (alerts) | http://localhost:9090/alerts |
+| Serviço | http://localhost:5000 (`/`, `/health`, `/metrics`) |
+| Prometheus (alertas) | http://localhost:9090/alerts |
 | Alertmanager | http://localhost:9093 |
 | Grafana (dashboard "SRE Golden Signals") | http://localhost:3000 |
 
-SLO: 99% of requests succeed over 30 days (see `SLO.md`).
+SLO: 99% das requisições com sucesso em 30 dias (veja o `SLO.md`).
 
 ---
 
-## Alert: ServiceDown (critical)
-**Meaning:** Prometheus has not been able to scrape `sre-app` for more than 1 minute. The service is probably down.
+## Alerta: ServiceDown (critical)
+**Significado:** o Prometheus não consegue coletar as métricas do `sre-app` há mais de 1 minuto. O serviço provavelmente está fora do ar.
 
-**Impact:** all users are affected.
+**Impacto:** todos os usuários são afetados.
 
-### Diagnose
-1. Check the containers:
+### Diagnosticar
+1. Verifique os containers:
    ```
    docker compose ps
    ```
-   Is `sre-app` listed as `Up`?
-2. Read the latest logs:
+   O `sre-app` aparece como `Up`?
+2. Leia os logs mais recentes:
    ```
    docker compose logs app --tail 50
    ```
-3. Test the service directly:
+3. Teste o serviço diretamente:
    ```powershell
    Invoke-WebRequest -Uri http://localhost:5000/health -UseBasicParsing
    ```
-   A healthy service answers `ok`.
+   Um serviço saudável responde `ok`.
 
-### Mitigate
-- Container stopped or missing: `docker compose up -d app`
-- Container running but not answering: `docker compose restart app`
-- A recent change broke it: roll back the change (see below) and recreate with `docker compose up -d --build app`
+### Mitigar
+- Container parado ou ausente: `docker compose up -d app`
+- Container rodando, mas sem responder: `docker compose restart app`
+- Uma mudança recente quebrou o serviço: reverta a mudança (veja abaixo) e recrie com `docker compose up -d --build app`
 
-### Verify
-- `docker compose ps` shows `sre-app` as `Up`.
-- The target is UP in Prometheus (Status > Target health).
-- Discord receives the `[RESOLVED]` message.
+### Verificar
+- `docker compose ps` mostra o `sre-app` como `Up`.
+- O target aparece como UP no Prometheus (Status > Target health).
+- O Discord recebe a mensagem `[RESOLVED]`.
 
 ---
 
-## Alert: HighErrorRate (warning)
-**Meaning:** more than 1% of requests returned a 5xx error over the last 5 minutes, sustained for 2 minutes. The SLO is being violated and the error budget is burning.
+## Alerta: HighErrorRate (warning)
+**Significado:** mais de 1% das requisições retornaram erro 5xx nos últimos 5 minutos, de forma sustentada por 2 minutos. O SLO está sendo violado e o error budget está sendo consumido.
 
-**Impact:** part of the users get errors. Estimate the burn rate: error rate divided by 1%. For example, 30% errors is a 30x burn rate.
+**Impacto:** parte dos usuários recebe erros. Estime o burn rate: taxa de erro dividida por 1%. Por exemplo, 30% de erros corresponde a um burn rate de 30x.
 
-### Diagnose
-1. In Grafana, check the **Error rate (%)** panel: how high is it, and when did it start?
-2. Ask: what changed right before it started? Look at recent changes:
+### Diagnosticar
+1. No Grafana, verifique o painel **Error rate (%)**: qual é o valor e quando começou?
+2. Pergunte: o que mudou logo antes de começar? Veja as mudanças recentes:
    ```
    git log --oneline -5
    ```
-3. Check the error rate configured in the running container:
+3. Verifique a taxa de erro configurada no container em execução:
    ```
    docker compose exec app printenv ERROR_RATE
    ```
-   A value above `0.0` means the service is configured to fail on purpose.
-4. Read the application logs:
+   Um valor acima de `0.0` significa que o serviço está configurado para falhar de propósito.
+4. Leia os logs da aplicação:
    ```
    docker compose logs app --tail 50
    ```
-5. Check the other panels: did traffic or latency also change?
+5. Verifique os outros painéis: o tráfego ou a latência também mudaram?
 
-### Mitigate
-Roll back the most recent change first. Investigate the root cause afterwards.
-- If the cause is `ERROR_RATE`: set it back to `0.0` in `docker-compose.yml` and run:
+### Mitigar
+Primeiro reverta a mudança mais recente. Investigue a causa raiz depois.
+- Se a causa for o `ERROR_RATE`: volte o valor para `0.0` no `docker-compose.yml` e rode:
   ```
   docker compose up -d app
   ```
-- If the cause is a code change: revert the commit, rebuild and redeploy:
+- Se a causa for uma mudança de código: reverta o commit, reconstrua e publique novamente:
   ```
   docker compose up -d --build app
   ```
 
-### Verify
-1. Generate some traffic and count failures:
+### Verificar
+1. Gere tráfego e conte as falhas:
    ```powershell
    $erros = 0
    1..100 | ForEach-Object { try { Invoke-WebRequest -Uri http://localhost:5000 -UseBasicParsing | Out-Null } catch { $erros++ }; Start-Sleep -Milliseconds 200 }
-   Write-Host "Errors: $erros of 100"
+   Write-Host "Erros: $erros de 100"
    ```
-2. The Grafana error rate panel returns to about 0%.
-3. The alert returns to Inactive in Prometheus.
+2. O painel de taxa de erro do Grafana volta para cerca de 0%.
+3. O alerta volta para `Inactive` no Prometheus.
 
-**Caution:** this alert needs traffic to work. With no requests, the error rate has no data and the alert resolves by itself even if the fault is still present. Do not trust an "Inactive" state without recent traffic: run the check above.
+**Atenção:** este alerta precisa de tráfego para funcionar. Sem requisições, a taxa de erro fica sem dados e o alerta se resolve sozinho, mesmo com a falha ainda presente. Não confie em um estado `Inactive` sem tráfego recente: rode a verificação acima.
 
 ---
 
-## After any incident
-1. Write down the timeline (start, detection, mitigation, recovery).
-2. Write a blameless postmortem (see `POSTMORTEM.md`).
-3. Create action items to prevent a repeat, and update this runbook.
+## Após qualquer incidente
+1. Registre a linha do tempo (início, detecção, mitigação, recuperação).
+2. Escreva um postmortem blameless (veja o `POSTMORTEM.md`).
+3. Crie itens de ação para evitar a repetição e atualize este runbook.
 
-## Useful commands
-| Command | Purpose |
+## Comandos úteis
+| Comando | Finalidade |
 |---|---|
-| `docker compose ps` | Status of all services |
-| `docker compose logs <service> --tail 50` | Latest logs of a service |
-| `docker compose up -d <service>` | Recreate a service after a config change |
-| `docker compose restart <service>` | Restart a service |
-| `docker compose exec app printenv ERROR_RATE` | Show the configured error rate |
+| `docker compose ps` | Status de todos os serviços |
+| `docker compose logs <service> --tail 50` | Logs mais recentes de um serviço |
+| `docker compose up -d <service>` | Recriar um serviço após mudança de configuração |
+| `docker compose restart <service>` | Reiniciar um serviço |
+| `docker compose exec app printenv ERROR_RATE` | Mostrar a taxa de erro configurada |
