@@ -61,8 +61,8 @@ Rollback da configuração para `ERROR_RATE=0.0` com `docker compose up -d app`.
 ## Itens de ação
 | Ação | Status |
 |---|---|
-| Escrever o `RUNBOOK.md` para `HighErrorRate` e `ServiceDown` | Planejado |
+| Escrever o `RUNBOOK.md` para `HighErrorRate` e `ServiceDown` | Concluído |
 | Adicionar uma sonda sintética ou um alerta de "sem tráfego", para que o serviço seja verificado mesmo sem usuários | Planejado |
 | Evoluir para alertas de burn rate com múltiplas janelas | Planejado |
-| Atualizar o `SLO.md` (a aplicação não falha mais 10% por padrão) | Planejado |
+| Atualizar o `SLO.md` (a aplicação não falha mais 10% por padrão) | Concluído |
 | Adicionar um pipeline de CI que valide a configuração antes do deploy | Planejado |
